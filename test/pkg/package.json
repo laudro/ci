@@ -1,0 +1,9 @@
+{
+  "name": "laudro-ci-self-test",
+  "version": "0.0.0",
+  "private": true,
+  "packageManager": "pnpm@10.28.0",
+  "scripts": {
+    "hello": "node -e \"if (process.env.GREETING !== 'hi') process.exit(1); console.log('ok')\""
+  }
+}

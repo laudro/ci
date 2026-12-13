@@ -31,3 +31,14 @@ jobs:
       image: ghcr.io/laudro/ci-self-test
       context: test
       push: false
+
+  pnpm-check:
+    uses: ./.github/workflows/pnpm-check.yml
+    permissions:
+      contents: read
+    with:
+      working-directory: test/pkg
+      scripts: hello
+      env: |
+        GREETING=hi
+      extra-run: test -f package.json && echo extra ok
