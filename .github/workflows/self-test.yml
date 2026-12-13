@@ -2,6 +2,8 @@ name: self-test
 
 # Lint every workflow here, and build the test image with the shared docker-image workflow
 # (no push). Runs before a change to laudro/ci is merged and the v1 tag moves.
+# laudro/ci is public: its own jobs run on free GitHub runners, never on Avrea (self-hosted),
+# so a pull request from a fork cannot run code on our runners.
 on:
   pull_request:
   push:
@@ -12,7 +14,7 @@ permissions:
 
 jobs:
   lint:
-    runs-on: avrea-ubuntu-latest-2-vcpu
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,6 +33,7 @@ jobs:
       image: ghcr.io/laudro/ci-self-test
       context: test
       push: false
+      runs-on: ubuntu-latest
 
   pnpm-check:
     uses: ./.github/workflows/pnpm-check.yml
@@ -39,6 +42,7 @@ jobs:
     with:
       working-directory: test/pkg
       scripts: hello
+      runs-on: ubuntu-latest
       env: |
         GREETING=hi
       extra-run: test -f package.json && echo extra ok
