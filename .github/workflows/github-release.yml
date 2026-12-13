@@ -1,0 +1,53 @@
+name: github-release
+
+# Make tag v<version> (version from package.json) and a GitHub release, with the notes of the
+# CHANGELOG.md section "## <version>". Optional asset: <archive-name>-v<version>.tar.gz, a git
+# archive with top folder <archive-name>-<version>/ (.gitattributes keeps repo-only files out).
+# A release that exists is never changed. Call it only on push to main.
+# The calling job needs: permissions: { contents: write }.
+on:
+  workflow_call:
+    inputs:
+      archive-name:
+        description: "Name of the tar.gz asset. Empty: no asset."
+        type: string
+        default: ""
+      runs-on:
+        type: string
+        default: avrea-ubuntu-latest-2-vcpu
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Create the release if it is missing
+        env:
+          NAME: ${{ inputs.archive-name }}
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "v$version exists"
+            exit 0
+          fi
+          notes=""
+          if [ -f CHANGELOG.md ]; then
+            notes="$(awk -v v="## $version" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md)"
+          fi
+          assets=()
+          if [ -n "$NAME" ]; then
+            asset="$NAME-v$version.tar.gz"
+            git archive --format=tar.gz --prefix="$NAME-$version/" -o "$asset" "$GITHUB_SHA"
+            assets=("$asset")
+          fi
+          gh release create "v$version" "${assets[@]}" --target "$GITHUB_SHA" --title "v$version" --notes "${notes:-Release v$version}"

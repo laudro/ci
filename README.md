@@ -10,6 +10,8 @@ Fix a workflow here once, and every repo that calls it gets the fix on its next 
 | `docker-image.yml` | Builds one image and pushes `sha-<7 chars>` and `main` to ghcr.io, with the layer cache on. Output `tag`. | `contents: read`, `packages: write` |
 | `bump-tag.yml` | Writes `sha-<7 chars>` into `deploy/k8s/kustomization.yaml` on main, so Argo CD deploys it. Never goes backwards. | `contents: write` |
 | `release-tag.yml` | The newest `CHANGELOG.md` version becomes git tag `vX.Y.Z` and image tag `X.Y.Z`. Never moves a tag. | `contents: write`, `packages: write` |
+| `pnpm-check.yml` | Installs a pnpm package from the lockfile, runs the given scripts in order, optional extra commands and an npm publish dry run. | `contents: read` |
+| `github-release.yml` | Tag `v<version>` from `package.json` and a GitHub release with the CHANGELOG notes, optionally with a `git archive` asset. | `contents: write` |
 
 Every workflow runs on the Avrea runners (`avrea-ubuntu-latest-2-vcpu`) unless the caller sets `runs-on`.
 Actions inside are pinned to commit SHAs.
@@ -45,7 +47,23 @@ jobs:
       image: ghcr.io/laudro/<name>
 ```
 
+A pnpm package (see `laudro/sdk`, `.github/workflows/ci.yml`):
+
+```yaml
+jobs:
+  check:
+    uses: laudro/ci/.github/workflows/pnpm-check.yml@v1
+    permissions: { contents: read }
+    with:
+      scripts: lint format:check typecheck test build check:pack
+      publish-dry-run: .
+```
+
 The inputs of each workflow are described at the top of its file.
+
+Not here on purpose: npm publishing. npm trusted publishing (OIDC) works only on GitHub-hosted runners, and each package's trusted publisher names its own workflow file. The release workflows of `sdk`, `site-kit` and `skills` stay in those repos.
+
+A required status check on a calling repo gets the name `<caller job name> / <called job id>`, for example `Lint, typecheck, test, build / check`. Update the repo's ruleset when a job moves here.
 
 ## Change a workflow
 

@@ -1,0 +1,97 @@
+name: pnpm-check
+
+# Check a pnpm package: install from the lockfile, run the given package.json scripts in order,
+# then optional extra commands and an npm publish dry run.
+# The calling job needs: permissions: { contents: read }.
+on:
+  workflow_call:
+    inputs:
+      scripts:
+        description: "package.json scripts to run, in order, separated by spaces."
+        type: string
+        default: "lint format:check typecheck test build check:pack"
+      env:
+        description: "Environment for the scripts, one KEY=value per line. No secrets."
+        type: string
+        default: ""
+      extra-run:
+        description: "Shell commands to run after the scripts (repo-specific checks)."
+        type: string
+        default: ""
+      publish-dry-run:
+        description: "Package folders (a glob, e.g. . or skills/*/) to dry-run npm publish for. A version already on npm is skipped. Empty: no dry run."
+        type: string
+        default: ""
+      working-directory:
+        description: "Folder of package.json."
+        type: string
+        default: "."
+      node-version-file:
+        description: "Relative to working-directory."
+        type: string
+        default: .nvmrc
+      runs-on:
+        type: string
+        default: avrea-ubuntu-latest-2-vcpu
+      timeout-minutes:
+        type: number
+        default: 15
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: ${{ inputs.working-directory }}/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ${{ inputs.working-directory }}/${{ inputs.node-version-file }}
+          cache: pnpm
+          cache-dependency-path: ${{ inputs.working-directory }}/pnpm-lock.yaml
+      - name: Environment
+        if: inputs.env != ''
+        env:
+          LINES: ${{ inputs.env }}
+        run: printf '%s\n' "$LINES" | grep -v '^[[:space:]]*$' >> "$GITHUB_ENV"
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Scripts
+        env:
+          SCRIPTS: ${{ inputs.scripts }}
+        run: |
+          for s in $SCRIPTS; do
+            echo "::group::pnpm run $s"
+            pnpm run "$s"
+            echo "::endgroup::"
+          done
+      - name: Extra checks
+        if: inputs.extra-run != ''
+        run: ${{ inputs.extra-run }}
+      # npm refuses a dry run of a version that is already on npm, so skip it then.
+      - name: Publish dry run
+        if: inputs.publish-dry-run != ''
+        env:
+          DIRS: ${{ inputs.publish-dry-run }}
+        run: |
+          for dir in $DIRS; do
+            name="$(node -p "require('./$dir/package.json').name")"
+            version="$(node -p "require('./$dir/package.json').version")"
+            if npm view "$name@$version" version >/dev/null 2>&1; then
+              echo "$name@$version is on npm already; nothing to dry-run."
+            else
+              (cd "$dir" && npm publish --dry-run)
+            fi
+          done
