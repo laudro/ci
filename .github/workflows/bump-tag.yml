@@ -1,0 +1,87 @@
+name: bump-tag
+
+# Write the new image tag sha-<7 chars> into a kustomization.yaml on main, so Argo CD deploys it.
+# The tag never goes backwards: only a commit that is on origin/main and is newer than the
+# deployed one is written. The commit has [skip ci], and pushes made with GITHUB_TOKEN do not
+# start workflows, so there is no loop. Call it only on push to main.
+# The calling job needs: permissions: { contents: write }.
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: "Full image name, e.g. ghcr.io/laudro/laudro-landing."
+        type: string
+        required: true
+      kustomize-name:
+        description: "The images[].name in kustomization.yaml. Empty: the same as image. Set it when the file uses name: IMAGE with newName: <image>."
+        type: string
+        default: ""
+      dir:
+        description: "Folder of kustomization.yaml."
+        type: string
+        default: deploy/k8s
+      label:
+        description: "Name in the commit message. Empty: the repository name."
+        type: string
+        default: ""
+      runs-on:
+        type: string
+        default: avrea-ubuntu-latest-2-vcpu
+
+permissions:
+  contents: read
+
+jobs:
+  bump:
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: kustomize
+        run: |
+          if command -v kustomize >/dev/null; then kustomize version; exit 0; fi
+          v=5.8.3
+          curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${v}/kustomize_v${v}_linux_amd64.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP" kustomize
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Set image tag in kustomization.yaml and push
+        env:
+          IMAGE: ${{ inputs.image }}
+          KNAME: ${{ inputs.kustomize-name || inputs.image }}
+          DIR: ${{ inputs.dir }}
+          LABEL: ${{ inputs.label || github.event.repository.name }}
+        run: |
+          should_bump() {
+            local current full
+            # The current tag: the newTag after "name: <image>" or "newName: <image>".
+            current="$(IMG="$IMAGE" awk '$0 ~ "(name|newName): " ENVIRON["IMG"] "$" {f=1; next} f && /newTag:/ {print $2; exit}' "$DIR/kustomization.yaml")"
+            current="${current#sha-}"
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+              echo "::notice::${GITHUB_SHA::7} is not on origin/main, skipping bump."; return 1
+            fi
+            if [ -z "$current" ] || ! full="$(git rev-parse --verify --quiet "${current}^{commit}")"; then
+              echo "Current tag not resolvable, proceeding."; return 0
+            fi
+            if ! git merge-base --is-ancestor "$full" "$GITHUB_SHA"; then
+              echo "::notice::Deployed sha-${current} is not an ancestor of ${GITHUB_SHA::7}, skipping bump."; return 1
+            fi
+          }
+          SHORT_SHA="${GITHUB_SHA::7}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898579+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git reset --hard origin/main
+            if ! should_bump; then exit 0; fi
+            (cd "$DIR" && kustomize edit set image "${KNAME}=${IMAGE}:sha-${SHORT_SHA}")
+            if git diff --quiet; then echo "Tag already up to date."; exit 0; fi
+            git commit -am "deploy: ${LABEL} image sha-${SHORT_SHA} [skip ci]"
+            if git push origin HEAD:main; then exit 0; fi
+            echo "Push attempt ${attempt} failed, retrying."; sleep 3
+          done
+          echo "Could not push after 3 attempts." >&2; exit 1

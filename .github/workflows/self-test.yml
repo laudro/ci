@@ -1,0 +1,33 @@
+name: self-test
+
+# Lint every workflow here, and build the test image with the shared docker-image workflow
+# (no push). Runs before a change to laudro/ci is merged and the v1 tag moves.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: avrea-ubuntu-latest-2-vcpu
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: actionlint
+        run: |
+          v=1.7.12
+          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${v}/actionlint_${v}_linux_amd64.tar.gz" | tar -xz -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+
+  docker-image:
+    uses: ./.github/workflows/docker-image.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      image: ghcr.io/laudro/ci-self-test
+      context: test
+      push: false

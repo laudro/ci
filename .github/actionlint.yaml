@@ -1,0 +1,4 @@
+self-hosted-runner:
+  # Avrea runners (org runner group "Avrea ..."), the default runner of every laudro/ci workflow.
+  labels:
+    - avrea-ubuntu-latest-2-vcpu
